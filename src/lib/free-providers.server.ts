@@ -14,7 +14,7 @@
  */
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createGoogleProvider, createOpenRouterProvider } from "./ai-gateway.server";
+import { createGoogleProvider, createOpenRouterProvider, withGeminiThoughtSignatures } from "./ai-gateway.server";
 import type { LanguageModel } from "ai";
 
 type LanguageModelV3 = Extract<LanguageModel, { specificationVersion: "v3" }>;
@@ -445,7 +445,7 @@ async function buildCandidates(
     const provider = createGoogleGenerativeAI({ apiKey: keys.geminiKey });
     for (const modelId of GEMINI_MODELS) {
       if (down(`gemini:${modelId}`)) continue;
-      candidates.push({ model: provider(modelId), label: `gemini:${modelId}`, provider: "gemini", modelId, markDown: (e) => markProviderDown("gemini", modelId, e) });
+      candidates.push({ model: withGeminiThoughtSignatures(provider(modelId)), label: `gemini:${modelId}`, provider: "gemini", modelId, markDown: (e) => markProviderDown("gemini", modelId, e) });
     }
   }
 

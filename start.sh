@@ -21,8 +21,18 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "== 1/5  Python service: virtualenv =="
+# Prefer a modern interpreter; macOS's default python3 is often too old.
+PY_BIN=""
+for c in python3.13 python3.12 python3.11 python3; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
+    PY_BIN="$c"; break
+  fi
+done
+if [[ -z "$PY_BIN" ]]; then
+  echo "Python 3.11+ is required. On macOS: brew install python@3.12"; exit 1
+fi
 if [[ ! -d "$PY_DIR/.venv" ]]; then
-  python3 -m venv "$PY_DIR/.venv"
+  "$PY_BIN" -m venv "$PY_DIR/.venv"
 fi
 # shellcheck disable=SC1091
 source "$PY_DIR/.venv/bin/activate"
