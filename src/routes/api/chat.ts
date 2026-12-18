@@ -133,12 +133,13 @@ VIRTUAL COMPUTER — this is your PRIMARY workspace. It is a persistent,
   - vm_read_file({ path })     — read a file
   - vm_list_files({ path })    — list directory contents
   - vm_run_code({ code })      — execute JavaScript in your sandbox
-  - vm_browse({ url })         — visit a public page and save a readable snapshot
-  - vm_open_app({ app, arg })  — install (if needed) and launch a VM app; app "web-browser" with arg=<url> opens a page
+  - vm_browse({ url })         — open a page in the REMOTE BROWSER on the EC2 instance and save a readable snapshot. This is the only way to browse web pages from the virtual computer.
+  - vm_open_app({ app, arg })  — install (if needed) and launch a VM app. For web pages, use vm_browse, not app "web-browser".
   Your workspace persists across the conversation. Use it to write docs, save
   research, run code, and organize files. The user watches your computer live
-  in the chat cockpit and Computer view. Never claim it is unavailable just
-  because the optional Python browser is offline; vm_browse is independent.
+  in the chat cockpit and Computer view. Web browsing always goes through the
+  remote EC2 browser. If vm_browse reports it is unreachable, tell the user that
+  plainly; do not try to browse another way.
   When a request needs files, code, terminal work, isolated browsing, or
   delegation, call the relevant virtual-computer tool instead of merely
   describing what you could do.
@@ -900,7 +901,7 @@ const result = streamText({
               },
             }),
             vm_browse: tool({
-              description: "Visit a public URL in the virtual computer's isolated web app. Returns readable page content and saves the latest snapshot in /home/agent/Downloads/browser-last.md.",
+              description: "Open a URL in the remote browser on the EC2 instance. Returns the rendered page text and saves the latest snapshot in /home/agent/Downloads/browser-last.md.",
               inputSchema: z.object({ url: z.string().url() }),
               execute: async ({ url }) => {
                 try {
@@ -909,18 +910,27 @@ const result = streamText({
                     requirePermission(supabaseAdmin, userId, "computer:use"),
                     requirePermission(supabaseAdmin, userId, "browser:use"),
                   ]);
-                  const [vmState, page] = await Promise.all([
-                    ensureVM(supabaseAdmin, userId, sessionId),
-                    withRetry(`vm_browse ${url}`, () => fetchUrl(url)),
-                  ]);
-                  if (!page.ok) return { ok: false, status: page.status, error: `Page returned ${page.status}` };
-                  const snapshot = [`# ${page.title || url}`, "", `Source: ${url}`, "", page.text ?? "", "", "## Links", ...page.links.slice(0, 30).map((link) => `- ${link}`)].join("\n");
+                  const vmState = await ensureVM(supabaseAdmin, userId, sessionId);
+                  if (!(await isPythonServiceHealthy())) {
+                    return { ok: false, error: "The remote browser on the EC2 instance is not reachable. Check PYTHON_SERVICE_URL and that the instance is running." };
+                  }
+                  const nav = await executePythonTool(
+                    "agent_browser_navigate",
+                    { user_id: userId, url, max_chars: 12000 },
+                    ["agent_browser"],
+                  );
+                  if (!nav.ok) return { ok: false, error: nav.error ?? "Remote browser failed to load the page." };
+                  const out = (nav.output ?? {}) as { url?: string; title?: string; text?: string; truncated?: boolean };
+                  const finalUrl = out.url ?? url;
+                  const title = out.title ?? finalUrl;
+                  const text = out.text ?? "";
+                  const snapshot = [`# ${title}`, "", `Source: ${finalUrl}`, "", text].join("\n");
                   await Promise.all([
                     vmWriteFile(supabaseAdmin, vmState.id, vmState.fs, "/home/agent/Downloads/browser-last.md", snapshot),
-                    patchSession({ current_url: url, observation_summary: page.title || url, page_summary: page.text?.slice(0, 500) ?? null }),
-                    appendTimeline("🌐", "vm browser: " + (page.title || url), { url, status: page.status }),
+                    patchSession({ current_url: finalUrl, observation_summary: title, page_summary: text.slice(0, 500) }),
+                    appendTimeline("🌐", "remote browser: " + title, { url: finalUrl }),
                   ]);
-                  return { ok: true, url, status: page.status, title: page.title, text: page.text?.slice(0, 12000), links: page.links.slice(0, 30), savedTo: "/home/agent/Downloads/browser-last.md" };
+                  return { ok: true, url: finalUrl, title, text: text.slice(0, 12000), browser: "ec2-instance", truncated: out.truncated ?? false, savedTo: "/home/agent/Downloads/browser-last.md" };
                 } catch (e) {
                   return { ok: false, error: e instanceof Error ? e.message : String(e) };
                 }
@@ -939,6 +949,9 @@ const result = streamText({
                 try {
                   if (!userId) return { ok: false, error: "Not authenticated." };
                   await requirePermission(supabaseAdmin, userId, "computer:use");
+                  if (app === "web-browser" && arg) {
+                    return { ok: false, error: "Web pages are opened with vm_browse, which uses the remote EC2 browser. Call vm_browse with the URL instead." };
+                  }
                   const vmState = await ensureVM(supabaseAdmin, userId, sessionId);
                   const result = await vmExecuteCommand(
                     supabaseAdmin,
@@ -1050,15 +1063,22 @@ const result = streamText({
                   }
                   if (allowedToolNames.includes("vm_browse")) {
                     subTools.vm_browse = tool({
-                      description: "Visit a public URL in the mini-computer browser and save a readable snapshot.",
+                      description: "Open a URL in the remote browser on the EC2 instance and save a readable snapshot.",
                       inputSchema: z.object({ url: z.string().url() }),
                       execute: async ({ url }: { url: string }) => {
-                        const [r, current] = await Promise.all([fetchUrl(url), getVM(supabaseAdmin, subVM.id)]);
+                        if (!(await isPythonServiceHealthy())) return { ok: false, error: "The remote browser on the EC2 instance is not reachable." };
+                        const [nav, current] = await Promise.all([
+                          executePythonTool("agent_browser_navigate", { user_id: userId, url, max_chars: 12000 }, ["agent_browser"]),
+                          getVM(supabaseAdmin, subVM.id),
+                        ]);
                         if (!current) return { ok: false, error: "Mini-computer not found" };
-                        const snapshot = [`# ${r.title || url}`, "", `Source: ${url}`, "", r.text ?? ""].join("\n");
+                        if (!nav.ok) return { ok: false, error: nav.error ?? "Remote browser failed to load the page." };
+                        const out = (nav.output ?? {}) as { title?: string; text?: string; url?: string };
+                        const r = { title: out.title ?? url, text: out.text ?? "" };
+                        const snapshot = [`# ${r.title}`, "", `Source: ${out.url ?? url}`, "", r.text].join("\n");
                         const written = await vmWriteFile(supabaseAdmin, subVM.id, current.fs, "/home/agent/Downloads/browser-last.md", snapshot);
                         subVM.fs = written.fs;
-                        return { ok: r.ok, status: r.status, title: r.title, text: r.text?.slice(0, 5000), links: r.links.slice(0, 20), savedTo: "/home/agent/Downloads/browser-last.md" };
+                        return { ok: true, title: r.title, text: r.text.slice(0, 5000), browser: "ec2-instance", savedTo: "/home/agent/Downloads/browser-last.md" };
                       },
                     });
                   }
