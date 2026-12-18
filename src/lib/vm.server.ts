@@ -283,54 +283,17 @@ export async function vmWriteFile(
  * returns terminal-friendly output.
  */
 export async function vmBrowse(
-  supabase: SupabaseClient,
-  vmId: string,
+  _supabase: SupabaseClient,
+  _vmId: string,
   state: VMState,
   url: string,
-): Promise<{ fs: VFS; output: string; page: Awaited<ReturnType<typeof fetchUrl>> | null }> {
-  let page: Awaited<ReturnType<typeof fetchUrl>>;
-  try {
-    page = await fetchUrl(url);
-  } catch (e) {
-    return {
-      fs: state.fs,
-      output: `browse: ${url}: ${e instanceof Error ? e.message : String(e)}`,
-      page: null,
-    };
-  }
-
-  const snapshot = [
-    `# ${page.title || url}`,
-    "",
-    `Source: ${page.finalUrl} (HTTP ${page.status})`,
-    "",
-    page.text,
-    "",
-    "## Links",
-    ...page.links.slice(0, 40).map((l) => `- [${l.text}](${l.href})`),
-  ].join("\n");
-
-  const { fs } = await vmWriteFile(
-    supabase,
-    vmId,
-    state.fs,
-    "/home/agent/Downloads/browser-last.md",
-    snapshot,
-  );
-  state.fs = fs;
-
-  const output = [
-    `\x1b[32m▸ Web Browser\x1b[0m ${page.finalUrl} — HTTP ${page.status}`,
-    page.title ? `  title: ${page.title}` : "",
-    "",
-    page.text.slice(0, 2000) || "(no readable text)",
-    "",
-    `Saved snapshot → /home/agent/Downloads/browser-last.md (${page.links.length} links)`,
-  ]
-    .filter(Boolean)
-    .join("\n");
-
-  return { fs, output, page };
+): Promise<{ fs: VFS; output: string; page: null }> {
+  // Web browsing runs on the remote EC2 browser now. The terminal does not fetch pages.
+  return {
+    fs: state.fs,
+    output: `browse: ${url}\n  Web pages are opened by the remote browser. Ask the agent to use vm_browse for this URL.`,
+    page: null,
+  };
 }
 
 
