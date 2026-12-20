@@ -23,6 +23,38 @@ import {
  * Retry a flaky async operation with exponential backoff. Used by network
  * tools so a single transient failure never ends an autonomous run.
  */
+/** Rejects if `p` does not settle within `ms`, so a stuck step always returns. */
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`Timed out ${what} after ${ms / 1000}s`)), ms);
+    p.then(
+      (v) => { clearTimeout(t); resolve(v); },
+      (e) => { clearTimeout(t); reject(e); },
+    );
+  });
+}
+
+/** Drops tool calls that never got a result (for example, a turn cut off mid-tool).
+ *  A dangling call makes every provider reject the whole conversation. */
+function dropUnansweredToolCalls<T extends { role: string; content: unknown }>(messages: T[]): T[] {
+  const answered = new Set<string>();
+  for (const m of messages) {
+    if (m.role === "tool" && Array.isArray(m.content)) {
+      for (const p of m.content as Array<{ type?: string; toolCallId?: string }>) {
+        if (p.type === "tool-result" && p.toolCallId) answered.add(p.toolCallId);
+      }
+    }
+  }
+  return messages
+    .map((m) => {
+      if (m.role !== "assistant" || !Array.isArray(m.content)) return m;
+      const parts = m.content as Array<{ type?: string; toolCallId?: string }>;
+      const kept = parts.filter((p) => p.type !== "tool-call" || (!!p.toolCallId && answered.has(p.toolCallId)));
+      return kept.length === parts.length ? m : ({ ...m, content: kept } as T);
+    })
+    .filter((m) => !(m.role === "assistant" && Array.isArray(m.content) && m.content.length === 0));
+}
+
 async function withRetry<T>(
   label: string,
   op: () => Promise<T>,
@@ -444,10 +476,11 @@ export const Route = createFileRoute("/api/chat")({
         // new
 // new
 // new
+let spawnsThisStep = 0; // reset on each model step; caps parallel sub-agent starts
 const result = streamText({
  model,
  system: SYSTEM_PROMPT,
- messages: await convertToModelMessages(body.messages as UIMessage[]),
+ messages: dropUnansweredToolCalls(await convertToModelMessages(body.messages as UIMessage[])),
  // REQUEST BUDGET: every step is one API request against a free tier that
  // is capped by request COUNT per day. 50-step loops drained a whole day's
  // budget in a single message, so the loop is bounded and the model layer
@@ -456,6 +489,7 @@ const result = streamText({
  maxRetries: 0,
  abortSignal: AbortSignal.timeout(300_000), // 5 min: sub-agents can run up to 2 min each, so a turn with several must have room — must stay well above callCompanion's per-call timeout (45s default) since a plan can involve many sequential browser round-trips
  prepareStep: async ({ stepNumber }) => {
+ spawnsThisStep = 0;
     return {};
  },
  // Don't hard-exclude Darkbloom — for this free model it may be the only
@@ -991,6 +1025,10 @@ const result = streamText({
                   if (apps.includes("web-browser")) {
                     await requirePermission(supabaseAdmin, userId, "browser:use");
                   }
+                  if (spawnsThisStep >= 3) {
+                    return { ok: false, error: "Only 3 sub-agents can start per step. Spawn the rest in the next step." };
+                  }
+                  spawnsThisStep++;
                   // Budget guard: at most 6 new sub-agents per user in any 10-minute window
                   const { count: recentCount } = await supabaseAdmin
                     .from("sub_agents")
@@ -1001,7 +1039,7 @@ const result = streamText({
                     return { ok: false, error: "Sub-agent limit reached (6 per 10 minutes). Clear finished sub-agents or wait, then retry." };
                   }
                   // Create the sub-agent's mini-VM
-                  const subVM = await createVM(supabaseAdmin, userId, sessionId, name + " VM", apps);
+                  const subVM = await withTimeout(createVM(supabaseAdmin, userId, sessionId, name + " VM", apps), 30_000, "creating the sub-agent's computer");
                   // Create the sub-agent record
                   const { data: subAgent } = await supabaseAdmin
                     .from("sub_agents")
