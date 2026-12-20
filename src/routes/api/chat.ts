@@ -8,7 +8,7 @@ import {
 } from "ai";
 import { z } from "zod";
 
-import { createGoogleProvider, createOpenRouterProvider } from "@/lib/ai-gateway.server";
+import { createGoogleProvider, createLovableAiGatewayProvider, createOpenRouterProvider } from "@/lib/ai-gateway.server";
 import { resolveFreeModel, resolveKeys, noProviderError } from "@/lib/free-providers.server";
 import { fetchUrl } from "@/lib/browser-fetch.server";
 import { runJs } from "@/lib/code-runner.server";
@@ -698,7 +698,9 @@ const result = streamText({
                 try {
                   const subModel = modelId ? (openrouterKey
                     ? createOpenRouterProvider(openrouterKey)(modelId)
-                    : model) : model;
+                    : process.env.LOVABLE_API_KEY
+                      ? createLovableAiGatewayProvider(process.env.LOVABLE_API_KEY)(modelId)
+                      : model) : model;
                   const sub = await streamText({ model: subModel, system, prompt });
                   let text = "";
                   for await (const chunk of sub.textStream) text += chunk;
