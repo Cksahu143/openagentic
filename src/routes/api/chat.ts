@@ -1069,7 +1069,8 @@ const result = streamText({
                       execute: async ({ url }: { url: string }) => {
                         if (!(await isPythonServiceHealthy())) return { ok: false, error: "The remote browser on the EC2 instance is not reachable." };
                         const [nav, current] = await Promise.all([
-                          executePythonTool("agent_browser_navigate", { user_id: userId, url, max_chars: 12000 }, ["agent_browser"]),
+                          // Own browser per sub-agent, so parallel sub-agents never share a page
+                          executePythonTool("agent_browser_navigate", { user_id: `${userId}:${subVM.id}`, url, max_chars: 12000 }, ["agent_browser"]),
                           getVM(supabaseAdmin, subVM.id),
                         ]);
                         if (!current) return { ok: false, error: "Mini-computer not found" };
