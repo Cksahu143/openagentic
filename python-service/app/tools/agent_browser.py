@@ -125,6 +125,26 @@ async def agent_browser_screenshot(user_id: str, session_id: str, filename: str)
 
 
 @registry.register(
+    "agent_browser_frame",
+    "Capture a small JPEG of the agent's browser's current viewport for live preview. "
+    "Returns base64 JPEG data plus the page URL and title.",
+    UserScopedInput,
+    requires_permission="agent_browser",
+    timeout_s=8,
+)
+async def agent_browser_frame(user_id: str) -> dict:
+    import base64
+
+    page = await get_or_create_page(user_id)
+    jpeg = await page.screenshot(type="jpeg", quality=60)
+    return {
+        "jpeg_base64": base64.b64encode(jpeg).decode("ascii"),
+        "url": page.url,
+        "title": await page.title(),
+    }
+
+
+@registry.register(
     "agent_browser_upload_file",
     "Upload a file (already in the session's workspace) via a file input selector "
     "in the agent's own browser's current page.",

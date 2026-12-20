@@ -31,7 +31,7 @@ def test_tool_list_includes_browser_tools(client):
     r = client.get("/api/v1/tools", headers={"X-OpenAgent-Bridge-Token": SECRET})
     assert r.status_code == 200
     names = {t["name"] for t in r.json()}
-    for required in ("agent_browser_navigate", "agent_browser_screenshot", "agent_browser_click"):
+    for required in ("agent_browser_navigate", "agent_browser_screenshot", "agent_browser_click", "agent_browser_frame"):
         assert required in names, f"missing tool {required}"
 
 

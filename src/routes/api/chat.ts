@@ -456,8 +456,7 @@ const result = streamText({
  maxRetries: 0,
  abortSignal: AbortSignal.timeout(300_000), // 5 min — must stay well above callCompanion's per-call timeout (45s default) since a plan can involve many sequential browser round-trips
  prepareStep: async ({ stepNumber }) => {
-   if (stepNumber > 0) await new Promise((r) => setTimeout(r, 1200));
-   return {};
+    return {};
  },
  // Don't hard-exclude Darkbloom — for this free model it may be the only
  // provider with capacity, and excluding it can leave zero providers

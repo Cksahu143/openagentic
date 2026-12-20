@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import {
   browseInVirtualComputer,
+  getBrowserFrame,
   openVirtualComputerApp,
   runVirtualComputerCommand,
   startVirtualComputer,
@@ -53,10 +54,10 @@ interface SubAgentRow {
 
 interface BrowserPage {
   url: string;
-  status: number;
+  status?: number;
   title: string | null;
   text: string;
-  links: Array<{ href: string; text: string }>;
+  links?: Array<{ href: string; text: string }>;
 }
 
 /** Apps the user can launch/install from the desktop bar. */
@@ -72,6 +73,9 @@ function ComputerPage() {
   const startComputer = useServerFn(startVirtualComputer);
   const runComputerCommand = useServerFn(runVirtualComputerCommand);
   const browseComputer = useServerFn(browseInVirtualComputer);
+  const fetchFrame = useServerFn(getBrowserFrame);
+  const [liveFrame, setLiveFrame] = useState<string | null>(null);
+  const [liveFrameError, setLiveFrameError] = useState<string | null>(null);
   const openApp = useServerFn(openVirtualComputerApp);
   const [vms, setVms] = useState<VMRow[]>([]);
   const [activeVM, setActiveVM] = useState<VMRow | null>(null);
@@ -123,6 +127,34 @@ function ComputerPage() {
     if (data) setSubAgents(data as unknown as SubAgentRow[]);
   }, []);
 
+  // Poll the agent browser's live frame while the browser pane is open.
+  useEffect(() => {
+    if (pane !== "browser" || !activeVM) return;
+    const vmId = activeVM.id;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const r = await fetchFrame({ data: { vmId } });
+        if (cancelled) return;
+        if (r.ok) {
+          setLiveFrame(r.jpegBase64 || null);
+          setLiveFrameError(null);
+        } else {
+          setLiveFrameError(r.error);
+        }
+      } catch (e) {
+        if (!cancelled) setLiveFrameError(e instanceof Error ? e.message : String(e));
+      }
+    };
+    tick();
+    const id = setInterval(tick, 1500);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pane, activeVM?.id]);
+
   useEffect(() => {
     if (!hydrated) return;
     loadVMs();
@@ -167,10 +199,8 @@ function ComputerPage() {
       if (result.ok) {
         setPage({
           url: result.url,
-          status: result.status,
           title: result.title,
           text: result.text,
-          links: result.links,
         });
         setUrlInput(result.url);
       } else {
@@ -382,24 +412,37 @@ function ComputerPage() {
                     saved to /home/agent/Downloads/browser-last.md.
                   </div>
                 )}
+                {liveFrame && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-mono text-muted-foreground">live · agent browser</div>
+                    <img
+                      src={`data:image/jpeg;base64,${liveFrame}`}
+                      alt="Live view of the agent's browser"
+                      className="w-full rounded-md border border-border"
+                    />
+                  </div>
+                )}
+                {liveFrameError && !liveFrame && (
+                  <div className="text-muted-foreground/60 font-mono">{liveFrameError}</div>
+                )}
                 {page && (
                   <div className="space-y-3">
                     <div>
                       <h2 className="text-sm font-semibold text-foreground">{page.title ?? page.url}</h2>
                       <div className="text-[10px] font-mono text-muted-foreground">
-                        HTTP {page.status} · {page.url}
+                        {page.url}
                       </div>
                     </div>
                     <pre className="whitespace-pre-wrap font-sans text-foreground/80 leading-relaxed">
                       {page.text.slice(0, 20000)}
                     </pre>
-                    {page.links.length > 0 && (
+                    {(page.links?.length ?? 0) > 0 && (
                       <div className="border-t border-border pt-2">
                         <div className="text-[10px] font-mono text-muted-foreground mb-1 flex items-center gap-1">
-                          <Download className="h-3 w-3" /> links ({page.links.length})
+                          <Download className="h-3 w-3" /> links ({page.links?.length ?? 0})
                         </div>
                         <div className="flex flex-col gap-0.5">
-                          {page.links.slice(0, 40).map((l, i) => (
+                          {(page.links ?? []).slice(0, 40).map((l, i) => (
                             <button
                               key={`${l.href}-${i}`}
                               onClick={() => visit(l.href)}

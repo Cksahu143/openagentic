@@ -55,6 +55,29 @@ export const browseInVirtualComputer = createServerFn({ method: "POST" })
     };
   });
 
+/** Latest live JPEG frame of the agent's own browser on the EC2 instance. */
+export const getBrowserFrame = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ vmId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    await requirePermission(context.supabase, context.userId, "computer:use");
+    await requirePermission(context.supabase, context.userId, "browser:use");
+    const vm = await getVM(context.supabase, data.vmId);
+    if (!vm) throw new Error("Virtual computer not found.");
+    if (!(await isPythonServiceHealthy())) {
+      return { ok: false as const, error: "The remote browser on the EC2 instance is not reachable." };
+    }
+    const frame = await executePythonTool("agent_browser_frame", { user_id: context.userId }, ["agent_browser"]);
+    if (!frame.ok) return { ok: false as const, error: frame.error ?? "No browser frame available yet." };
+    const out = (frame.output ?? {}) as { jpeg_base64?: string; url?: string; title?: string };
+    return {
+      ok: true as const,
+      jpegBase64: out.jpeg_base64 ?? "",
+      url: out.url ?? "",
+      title: out.title ?? "",
+    };
+  });
+
 /** Install / launch an app inside the virtual computer. */
 export const openVirtualComputerApp = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
