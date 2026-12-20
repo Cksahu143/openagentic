@@ -27,7 +27,13 @@ async def lifespan(app: FastAPI):
         environment=settings.environment,
         tools=[t["name"] for t in registry.list_tools()],
     )
+    import asyncio
+
+    from app.browser.manager import idle_sweeper
+
+    sweeper = asyncio.create_task(idle_sweeper())
     yield
+    sweeper.cancel()
     from app.browser.manager import _contexts
 
     for user_id in list(_contexts.keys()):

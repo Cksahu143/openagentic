@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import {
   browseInVirtualComputer,
+  clearFinishedSubAgents,
   getBrowserFrame,
   openVirtualComputerApp,
   runVirtualComputerCommand,
@@ -43,6 +44,7 @@ interface VMRow {
 }
 
 interface SubAgentRow {
+  vm_id?: string | null;
   id: string;
   name: string;
   goal: string;
@@ -74,9 +76,12 @@ function ComputerPage() {
   const runComputerCommand = useServerFn(runVirtualComputerCommand);
   const browseComputer = useServerFn(browseInVirtualComputer);
   const fetchFrame = useServerFn(getBrowserFrame);
+  const clearFinished = useServerFn(clearFinishedSubAgents);
+  const [clearing, setClearing] = useState(false);
   const [liveFrame, setLiveFrame] = useState<string | null>(null);
   const [liveFrameError, setLiveFrameError] = useState<string | null>(null);
   const [watchUntil, setWatchUntil] = useState(0);
+  const [frameSubVm, setFrameSubVm] = useState<string | null>(null);
   const openApp = useServerFn(openVirtualComputerApp);
   const [vms, setVms] = useState<VMRow[]>([]);
   const [activeVM, setActiveVM] = useState<VMRow | null>(null);
@@ -122,7 +127,7 @@ function ComputerPage() {
     if (!user) return;
     const { data } = await supabase
       .from("sub_agents")
-      .select("id, name, goal, status, allowed_apps, result, created_at")
+      .select("id, vm_id, name, goal, status, allowed_apps, result, created_at")
       .eq("user_id", user.id)
       .order("created_at", { ascending: false });
     if (data) setSubAgents(data as unknown as SubAgentRow[]);
@@ -152,7 +157,7 @@ function ComputerPage() {
     let cancelled = false;
     const tick = async () => {
       try {
-        const r = await fetchFrame({ data: { vmId } });
+        const r = await fetchFrame({ data: { vmId, subVmId: frameSubVm ?? undefined } });
         if (cancelled) return;
         if (r.ok) {
           setLiveFrame(r.jpegBase64 || null);
@@ -173,7 +178,7 @@ function ComputerPage() {
       clearTimeout(stop);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pane, activeVM?.id, watchUntil]);
+  }, [pane, activeVM?.id, watchUntil, frameSubVm]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -559,6 +564,22 @@ function ComputerPage() {
           <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
             <Bot className="h-4 w-4 text-primary" />
             <span className="text-xs font-mono text-muted-foreground">sub-agents ({subAgents.length})</span>
+            <button
+              type="button"
+              disabled={clearing || !subAgents.some((s) => s.status === "completed" || s.status === "failed" || s.status === "error")}
+              onClick={async () => {
+                setClearing(true);
+                try {
+                  await clearFinished({});
+                } finally {
+                  setClearing(false);
+                  loadSubAgents();
+                }
+              }}
+              className="ml-auto text-[10px] font-mono px-2 py-1 rounded border border-border text-muted-foreground hover:text-foreground disabled:opacity-40"
+            >
+              {clearing ? "clearing…" : "clear finished"}
+            </button>
           </div>
           <div className="flex-1 overflow-auto p-2 space-y-2">
             {subAgents.length === 0 ? (
@@ -567,7 +588,14 @@ function ComputerPage() {
               </div>
             ) : (
               subAgents.map((sa) => (
-                <div key={sa.id} className="rounded-md border border-border p-2 text-xs space-y-1">
+                <div
+                  key={sa.id}
+                  onClick={() => {
+                    setFrameSubVm(frameSubVm === sa.vm_id ? null : (sa.vm_id ?? null));
+                    setPane("browser");
+                  }}
+                  className="cursor-pointer hover:border-primary rounded-md border border-border p-2 text-xs space-y-1"
+                >
                   <div className="flex items-center gap-2">
                     <span className={`h-1.5 w-1.5 rounded-full ${
                       sa.status === "completed" ? "bg-green-500" :

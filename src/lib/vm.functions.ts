@@ -55,10 +55,47 @@ export const browseInVirtualComputer = createServerFn({ method: "POST" })
     };
   });
 
+/** Deletes this user's finished sub-agents and closes their browsers. */
+export const clearFinishedSubAgents = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { data: finished, error } = await context.supabase
+      .from("sub_agents")
+      .select("id, vm_id")
+      .eq("user_id", context.userId)
+      .in("status", ["completed", "failed", "error"]);
+    if (error) throw new Error(error.message);
+    const rows = finished ?? [];
+    if (rows.length === 0) return { ok: true as const, deleted: 0 };
+
+    const { error: delError } = await context.supabase
+      .from("sub_agents")
+      .delete()
+      .in("id", rows.map((r) => r.id));
+    if (delError) throw new Error(delError.message);
+
+    if (await isPythonServiceHealthy()) {
+      await Promise.all(
+        rows
+          .filter((r) => r.vm_id)
+          .map((r) =>
+            executePythonTool(
+              "agent_browser_close_session",
+              { user_id: `${context.userId}:${r.vm_id}` },
+              ["agent_browser"],
+            ).catch(() => null),
+          ),
+      );
+    }
+    return { ok: true as const, deleted: rows.length };
+  });
+
 /** Latest live JPEG frame of the agent's own browser on the EC2 instance. */
 export const getBrowserFrame = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ vmId: z.string().uuid() }).parse(input))
+  .inputValidator((input: unknown) =>
+    z.object({ vmId: z.string().uuid(), subVmId: z.string().uuid().optional() }).parse(input),
+  )
   .handler(async ({ data, context }) => {
     await requirePermission(context.supabase, context.userId, "computer:use");
     await requirePermission(context.supabase, context.userId, "browser:use");
@@ -67,7 +104,9 @@ export const getBrowserFrame = createServerFn({ method: "POST" })
     if (!(await isPythonServiceHealthy())) {
       return { ok: false as const, error: "The remote browser on the EC2 instance is not reachable." };
     }
-    const frame = await executePythonTool("agent_browser_frame", { user_id: context.userId }, ["agent_browser"]);
+    // A sub-agent's browser is keyed by its own VM id; the main agent uses the bare user id
+    const key = data.subVmId ? `${context.userId}:${data.subVmId}` : context.userId;
+    const frame = await executePythonTool("agent_browser_frame", { user_id: key }, ["agent_browser"]);
     if (!frame.ok) return { ok: false as const, error: frame.error ?? "No browser frame available yet." };
     const out = (frame.output ?? {}) as { jpeg_base64?: string; url?: string; title?: string };
     return {
