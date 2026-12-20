@@ -1120,6 +1120,8 @@ const result = streamText({
                     messages: [{ role: "user", content: goal }, { role: "assistant", content: text.slice(0, 10000) }] as never,
                   }).eq("id", subAgent.id);
 
+                  // Free this sub-agent's browser now that it has finished
+                  await executePythonTool("agent_browser_close_session", { user_id: `${userId}:${subVM.id}` }, ["agent_browser"]).catch(() => null);
                   await appendTimeline("✅", "Sub-agent done: " + name, { result: text.slice(0, 200) });
                   return { ok: true, subAgentId: subAgent.id, name, result: text };
                 } catch (e) {

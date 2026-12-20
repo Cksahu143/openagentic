@@ -76,6 +76,7 @@ function ComputerPage() {
   const fetchFrame = useServerFn(getBrowserFrame);
   const [liveFrame, setLiveFrame] = useState<string | null>(null);
   const [liveFrameError, setLiveFrameError] = useState<string | null>(null);
+  const [watchUntil, setWatchUntil] = useState(0);
   const openApp = useServerFn(openVirtualComputerApp);
   const [vms, setVms] = useState<VMRow[]>([]);
   const [activeVM, setActiveVM] = useState<VMRow | null>(null);
@@ -127,9 +128,26 @@ function ComputerPage() {
     if (data) setSubAgents(data as unknown as SubAgentRow[]);
   }, []);
 
-  // Poll the agent browser's live frame while the browser pane is open.
+  // The live view runs for 90 seconds at a time: when the browser pane opens,
+  // and when the tab becomes visible again. An idle page no longer keeps polling.
+  useEffect(() => {
+    if (pane === "browser") setWatchUntil(Date.now() + 90_000);
+  }, [pane]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && pane === "browser") {
+        setWatchUntil(Date.now() + 90_000);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [pane]);
+
   useEffect(() => {
     if (pane !== "browser" || !activeVM) return;
+    const remaining = watchUntil - Date.now();
+    if (remaining <= 0 || document.visibilityState !== "visible") return;
     const vmId = activeVM.id;
     let cancelled = false;
     const tick = async () => {
@@ -148,12 +166,14 @@ function ComputerPage() {
     };
     tick();
     const id = setInterval(tick, 4000);
+    const stop = setTimeout(() => clearInterval(id), remaining);
     return () => {
       cancelled = true;
       clearInterval(id);
+      clearTimeout(stop);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pane, activeVM?.id]);
+  }, [pane, activeVM?.id, watchUntil]);
 
   useEffect(() => {
     if (!hydrated) return;
