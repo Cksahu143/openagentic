@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import {
   browseInVirtualComputer,
+  clearFinishedSubAgents,
   getBrowserFrame,
   openVirtualComputerApp,
   runVirtualComputerCommand,
@@ -74,6 +75,8 @@ function ComputerPage() {
   const runComputerCommand = useServerFn(runVirtualComputerCommand);
   const browseComputer = useServerFn(browseInVirtualComputer);
   const fetchFrame = useServerFn(getBrowserFrame);
+  const clearFinished = useServerFn(clearFinishedSubAgents);
+  const [clearing, setClearing] = useState(false);
   const [liveFrame, setLiveFrame] = useState<string | null>(null);
   const [liveFrameError, setLiveFrameError] = useState<string | null>(null);
   const [watchUntil, setWatchUntil] = useState(0);
@@ -559,6 +562,22 @@ function ComputerPage() {
           <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
             <Bot className="h-4 w-4 text-primary" />
             <span className="text-xs font-mono text-muted-foreground">sub-agents ({subAgents.length})</span>
+            <button
+              type="button"
+              disabled={clearing || !subAgents.some((s) => s.status === "completed" || s.status === "failed" || s.status === "error")}
+              onClick={async () => {
+                setClearing(true);
+                try {
+                  await clearFinished({});
+                } finally {
+                  setClearing(false);
+                  loadSubAgents();
+                }
+              }}
+              className="ml-auto text-[10px] font-mono px-2 py-1 rounded border border-border text-muted-foreground hover:text-foreground disabled:opacity-40"
+            >
+              {clearing ? "clearing…" : "clear finished"}
+            </button>
           </div>
           <div className="flex-1 overflow-auto p-2 space-y-2">
             {subAgents.length === 0 ? (

@@ -55,6 +55,41 @@ export const browseInVirtualComputer = createServerFn({ method: "POST" })
     };
   });
 
+/** Deletes this user's finished sub-agents and closes their browsers. */
+export const clearFinishedSubAgents = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { data: finished, error } = await context.supabase
+      .from("sub_agents")
+      .select("id, vm_id")
+      .eq("user_id", context.userId)
+      .in("status", ["completed", "failed", "error"]);
+    if (error) throw new Error(error.message);
+    const rows = finished ?? [];
+    if (rows.length === 0) return { ok: true as const, deleted: 0 };
+
+    const { error: delError } = await context.supabase
+      .from("sub_agents")
+      .delete()
+      .in("id", rows.map((r) => r.id));
+    if (delError) throw new Error(delError.message);
+
+    if (await isPythonServiceHealthy()) {
+      await Promise.all(
+        rows
+          .filter((r) => r.vm_id)
+          .map((r) =>
+            executePythonTool(
+              "agent_browser_close_session",
+              { user_id: `${context.userId}:${r.vm_id}` },
+              ["agent_browser"],
+            ).catch(() => null),
+          ),
+      );
+    }
+    return { ok: true as const, deleted: rows.length };
+  });
+
 /** Latest live JPEG frame of the agent's own browser on the EC2 instance. */
 export const getBrowserFrame = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
