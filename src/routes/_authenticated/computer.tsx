@@ -592,6 +592,9 @@ function ComputerPage() {
                   key={sa.id}
                   onClick={() => {
                     setFrameSubVm(frameSubVm === sa.vm_id ? null : (sa.vm_id ?? null));
+                    setLiveFrame(null);
+                    setLiveFrameError(null);
+                    setWatchUntil(Date.now() + 90_000);
                     setPane("browser");
                   }}
                   className="cursor-pointer hover:border-primary rounded-md border border-border p-2 text-xs space-y-1"

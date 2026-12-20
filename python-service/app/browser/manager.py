@@ -50,6 +50,8 @@ _lock = asyncio.Lock()
 MAX_CONTEXTS = 3    # browsers open at once; each uses roughly 300-500 MB
 IDLE_SECONDS = 300  # close a browser that has not been used for this long
 _last_used: dict[str, float] = {}
+_slots = asyncio.Semaphore(MAX_CONTEXTS)  # one slot per open browser
+SLOT_WAIT_SECONDS = 45  # how long a new browser waits for a free slot
 
 
 class BrowserCapacityError(RuntimeError):
@@ -65,6 +67,7 @@ async def _close_idle_locked() -> None:
         _last_used.pop(user_id, None)
         await context.close()
         await pw.stop()
+        _slots.release()
         logger.info("agent_browser_context_closed", user_id=user_id, reason="idle")
 
 
@@ -89,33 +92,45 @@ async def idle_sweeper(interval: float = 60.0) -> None:
 
 
 async def get_or_create_context(user_id: str, *, headless: bool = True):
-    """Returns a Playwright BrowserContext for this user's persistent
-    profile, launching it if not already running in this process."""
+    """Returns the user's Playwright BrowserContext, launching one if needed.
+    A new browser waits up to SLOT_WAIT_SECONDS for a free slot instead of failing."""
     async with _lock:
         existing = _contexts.get(user_id)
         if existing is not None:
             _last_used[user_id] = time.monotonic()
             return existing[1]
+        await _close_idle_locked()  # idle browsers free their slots first
 
-        await _close_idle_locked()
-        if len(_contexts) >= MAX_CONTEXTS:
-            raise BrowserCapacityError(
-                f"Too many browsers are open ({MAX_CONTEXTS} max). "
-                "Wait for a sub-agent to finish, then retry."
-            )
-
-        from playwright.async_api import async_playwright
-
-        pw = await async_playwright().start()
-        context = await pw.chromium.launch_persistent_context(
-            user_data_dir=str(_profile_dir(user_id)),
-            headless=headless,
-            viewport={"width": 1280, "height": 800},
+    try:
+        await asyncio.wait_for(_slots.acquire(), timeout=SLOT_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        raise BrowserCapacityError(
+            f"All {MAX_CONTEXTS} browsers stayed busy for {SLOT_WAIT_SECONDS}s. Retry shortly."
         )
-        _contexts[user_id] = (pw, context)
-        _last_used[user_id] = time.monotonic()
-        logger.info("agent_browser_context_started", user_id=user_id, headless=headless)
-        return context
+
+    try:
+        async with _lock:
+            existing = _contexts.get(user_id)
+            if existing is not None:  # created while this call was waiting
+                _slots.release()
+                _last_used[user_id] = time.monotonic()
+                return existing[1]
+
+            from playwright.async_api import async_playwright
+
+            pw = await async_playwright().start()
+            context = await pw.chromium.launch_persistent_context(
+                user_data_dir=str(_profile_dir(user_id)),
+                headless=headless,
+                viewport={"width": 1280, "height": 800},
+            )
+            _contexts[user_id] = (pw, context)
+            _last_used[user_id] = time.monotonic()
+            logger.info("agent_browser_context_started", user_id=user_id, headless=headless)
+            return context
+    except BaseException:
+        _slots.release()
+        raise
 
 
 async def get_or_create_page(user_id: str, *, headless: bool = True):
@@ -134,5 +149,6 @@ async def close_context(user_id: str) -> bool:
         pw, context = existing
         await context.close()
         await pw.stop()
+        _slots.release()
         logger.info("agent_browser_context_closed", user_id=user_id)
         return True
