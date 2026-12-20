@@ -14,7 +14,7 @@
  */
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createGoogleProvider, createOpenRouterProvider, withGeminiThoughtSignatures } from "./ai-gateway.server";
+import { createGoogleProvider, createLovableAiGatewayProvider, createOpenRouterProvider, withGeminiThoughtSignatures } from "./ai-gateway.server";
 import type { LanguageModel } from "ai";
 
 type LanguageModelV3 = Extract<LanguageModel, { specificationVersion: "v3" }>;
@@ -102,6 +102,9 @@ export const CEREBRAS_MODELS = [
 ];
 
 /** Google Gemini free-tier models. */
+/** Models served by the Lovable AI Gateway (chat). Ordered by preference. */
+export const LOVABLE_CHAT_MODELS = ["google/gemini-3.7-flash", "openai/gpt-5.5"];
+
 export const GEMINI_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-2.5-flash-lite",
@@ -406,6 +409,16 @@ async function buildCandidates(
 ): Promise<ProviderResult[]> {
   const candidates: ProviderResult[] = [];
   const down = (key: string) => !ignoreCooldowns && isCoolingDown(key);
+
+  // 0. Lovable AI Gateway: zero-config, uses the project's LOVABLE_API_KEY.
+  const lovableKey = process.env.LOVABLE_API_KEY ?? null;
+  if (lovableKey) {
+    const provider = createLovableAiGatewayProvider(lovableKey);
+    for (const modelId of LOVABLE_CHAT_MODELS) {
+      if (down(`lovable:${modelId}`)) continue;
+      candidates.push({ model: provider(modelId), label: `lovable:${modelId}`, provider: "lovable", modelId, markDown: (e) => markProviderDown("lovable", modelId, e) });
+    }
+  }
 
   // 1. OpenRouter: include the complete live catalog, not an arbitrary slice.
   if (keys.openrouterKey) {

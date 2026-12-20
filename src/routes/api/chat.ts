@@ -8,7 +8,7 @@ import {
 } from "ai";
 import { z } from "zod";
 
-import { createGoogleProvider, createOpenRouterProvider } from "@/lib/ai-gateway.server";
+import { createGoogleProvider, createLovableAiGatewayProvider, createOpenRouterProvider } from "@/lib/ai-gateway.server";
 import { resolveFreeModel, resolveKeys, noProviderError } from "@/lib/free-providers.server";
 import { fetchUrl } from "@/lib/browser-fetch.server";
 import { runJs } from "@/lib/code-runner.server";
@@ -454,7 +454,7 @@ const result = streamText({
  // (free-providers.server) owns rotation instead of blind SDK retries.
  stopWhen: stepCountIs(Number(process.env.OPENAGENT_MAX_STEPS ?? 14)),
  maxRetries: 0,
- abortSignal: AbortSignal.timeout(300_000), // 5 min — must stay well above callCompanion's per-call timeout (45s default) since a plan can involve many sequential browser round-trips
+ abortSignal: AbortSignal.timeout(90_000), // 90 s: long enough for multi-step browsing, short enough that a stalled free model can't freeze the chat — must stay well above callCompanion's per-call timeout (45s default) since a plan can involve many sequential browser round-trips
  prepareStep: async ({ stepNumber }) => {
     return {};
  },
@@ -698,7 +698,9 @@ const result = streamText({
                 try {
                   const subModel = modelId ? (openrouterKey
                     ? createOpenRouterProvider(openrouterKey)(modelId)
-                    : model) : model;
+                    : process.env.LOVABLE_API_KEY
+                      ? createLovableAiGatewayProvider(process.env.LOVABLE_API_KEY)(modelId)
+                      : model) : model;
                   const sub = await streamText({ model: subModel, system, prompt });
                   let text = "";
                   for await (const chunk of sub.textStream) text += chunk;
@@ -1372,6 +1374,10 @@ return result.toUIMessageStreamResponse({
       inner instanceof Error ? inner.message : String(inner)
     } | status: ${details.statusCode ?? "?"} | body: ${rawBody}`;
     console.error("[/api/chat] stream error:", raw, error);
+    const errName = inner instanceof Error ? inner.name : "";
+    if (errName === "TimeoutError" || errName === "AbortError") {
+      return "⚠️ The model didn't answer in time, which usually means free models are busy. Try again, or add a Gemini/OpenRouter key on the Providers page for reliable replies.";
+    }
     if (/no.*provider|no.*endpoint/i.test(raw)) {
       return "⚠️ No AI provider currently has capacity for the free model. Try again shortly, or add a Gemini/OpenRouter key with billing for reliability.";
     }
