@@ -991,6 +991,15 @@ const result = streamText({
                   if (apps.includes("web-browser")) {
                     await requirePermission(supabaseAdmin, userId, "browser:use");
                   }
+                  // Budget guard: at most 6 new sub-agents per user in any 10-minute window
+                  const { count: recentCount } = await supabaseAdmin
+                    .from("sub_agents")
+                    .select("id", { count: "exact", head: true })
+                    .eq("user_id", userId)
+                    .gte("created_at", new Date(Date.now() - 10 * 60_000).toISOString());
+                  if ((recentCount ?? 0) >= 6) {
+                    return { ok: false, error: "Sub-agent limit reached (6 per 10 minutes). Clear finished sub-agents or wait, then retry." };
+                  }
                   // Create the sub-agent's mini-VM
                   const subVM = await createVM(supabaseAdmin, userId, sessionId, name + " VM", apps);
                   // Create the sub-agent record
