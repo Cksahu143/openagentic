@@ -147,7 +147,7 @@ function ComputerPage() {
       }
     };
     tick();
-    const id = setInterval(tick, 1500);
+    const id = setInterval(tick, 4000);
     return () => {
       cancelled = true;
       clearInterval(id);
