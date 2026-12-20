@@ -76,6 +76,18 @@ def _profile_dir(user_id: str) -> Path:
     return path
 
 
+async def idle_sweeper(interval: float = 60.0) -> None:
+    """Background task: close idle browsers every `interval` seconds, even when
+    no new browser is being requested."""
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            async with _lock:
+                await _close_idle_locked()
+        except Exception as exc:  # keep the sweeper alive
+            logger.warning("idle_sweep_failed", error=str(exc))
+
+
 async def get_or_create_context(user_id: str, *, headless: bool = True):
     """Returns a Playwright BrowserContext for this user's persistent
     profile, launching it if not already running in this process."""
