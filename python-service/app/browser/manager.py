@@ -36,6 +36,7 @@ on-disk cookies/profile — you don't need to log in again after a restart.
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 
 from app.core.config import get_settings
@@ -45,6 +46,26 @@ logger = get_logger("browser.manager")
 
 _contexts: dict[str, tuple] = {}  # user_id -> (playwright, context)
 _lock = asyncio.Lock()
+
+MAX_CONTEXTS = 3    # browsers open at once; each uses roughly 300-500 MB
+IDLE_SECONDS = 300  # close a browser that has not been used for this long
+_last_used: dict[str, float] = {}
+
+
+class BrowserCapacityError(RuntimeError):
+    pass
+
+
+async def _close_idle_locked() -> None:
+    """Close browsers unused for IDLE_SECONDS. Caller must hold _lock."""
+    now = time.monotonic()
+    idle = [u for u, t in _last_used.items() if now - t > IDLE_SECONDS and u in _contexts]
+    for user_id in idle:
+        pw, context = _contexts.pop(user_id)
+        _last_used.pop(user_id, None)
+        await context.close()
+        await pw.stop()
+        logger.info("agent_browser_context_closed", user_id=user_id, reason="idle")
 
 
 def _profile_dir(user_id: str) -> Path:
@@ -61,7 +82,15 @@ async def get_or_create_context(user_id: str, *, headless: bool = True):
     async with _lock:
         existing = _contexts.get(user_id)
         if existing is not None:
+            _last_used[user_id] = time.monotonic()
             return existing[1]
+
+        await _close_idle_locked()
+        if len(_contexts) >= MAX_CONTEXTS:
+            raise BrowserCapacityError(
+                f"Too many browsers are open ({MAX_CONTEXTS} max). "
+                "Wait for a sub-agent to finish, then retry."
+            )
 
         from playwright.async_api import async_playwright
 
@@ -72,6 +101,7 @@ async def get_or_create_context(user_id: str, *, headless: bool = True):
             viewport={"width": 1280, "height": 800},
         )
         _contexts[user_id] = (pw, context)
+        _last_used[user_id] = time.monotonic()
         logger.info("agent_browser_context_started", user_id=user_id, headless=headless)
         return context
 
@@ -86,6 +116,7 @@ async def get_or_create_page(user_id: str, *, headless: bool = True):
 async def close_context(user_id: str) -> bool:
     async with _lock:
         existing = _contexts.pop(user_id, None)
+        _last_used.pop(user_id, None)
         if existing is None:
             return False
         pw, context = existing
