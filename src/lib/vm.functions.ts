@@ -3,7 +3,8 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { requirePermission } from "@/lib/permissions.server";
-import { ensureVM, getVM, vmBrowse, vmExecuteCommand } from "@/lib/vm.server";
+import { ensureVM, getVM, vmExecuteCommand } from "@/lib/vm.server";
+import { executePythonTool, isPythonServiceHealthy } from "@/lib/python-bridge.server";
 
 export const startVirtualComputer = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -36,15 +37,21 @@ export const browseInVirtualComputer = createServerFn({ method: "POST" })
     const vm = await getVM(context.supabase, data.vmId);
     if (!vm) throw new Error("Virtual computer not found.");
     const url = /^https?:\/\//i.test(data.url) ? data.url : `https://${data.url}`;
-    const { page, output } = await vmBrowse(context.supabase, vm.id, vm, url);
-    if (!page) return { ok: false as const, error: output };
+    if (!(await isPythonServiceHealthy())) {
+      return { ok: false as const, error: "The remote browser on the EC2 instance is not reachable." };
+    }
+    const nav = await executePythonTool(
+      "agent_browser_navigate",
+      { user_id: context.userId, url, max_chars: 20000 },
+      ["agent_browser"],
+    );
+    if (!nav.ok) return { ok: false as const, error: nav.error ?? "Remote browser failed to load the page." };
+    const out = (nav.output ?? {}) as { url?: string; title?: string; text?: string };
     return {
       ok: true as const,
-      url: page.finalUrl,
-      status: page.status,
-      title: page.title,
-      text: page.text.slice(0, 20000),
-      links: page.links.slice(0, 60),
+      url: out.url ?? url,
+      title: out.title ?? "",
+      text: (out.text ?? "").slice(0, 20000),
     };
   });
 
