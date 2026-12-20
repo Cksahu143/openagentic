@@ -454,7 +454,7 @@ const result = streamText({
  // (free-providers.server) owns rotation instead of blind SDK retries.
  stopWhen: stepCountIs(Number(process.env.OPENAGENT_MAX_STEPS ?? 14)),
  maxRetries: 0,
- abortSignal: AbortSignal.timeout(90_000), // 90 s: long enough for multi-step browsing, short enough that a stalled free model can't freeze the chat — must stay well above callCompanion's per-call timeout (45s default) since a plan can involve many sequential browser round-trips
+ abortSignal: AbortSignal.timeout(300_000), // 5 min: sub-agents can run up to 2 min each, so a turn with several must have room — must stay well above callCompanion's per-call timeout (45s default) since a plan can involve many sequential browser round-trips
  prepareStep: async ({ stepNumber }) => {
     return {};
  },
