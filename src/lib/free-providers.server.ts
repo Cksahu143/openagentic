@@ -323,7 +323,6 @@ function isFatalForAllModels(error: unknown): boolean {
     msg.includes("403") ||
     msg.includes("unauthorized") ||
     msg.includes("invalid api key") ||
-    msg.includes("400") ||
     msg.includes("invalid_request") ||
     msg.includes("schema") ||
     msg.includes("context length") ||
