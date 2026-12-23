@@ -293,7 +293,7 @@ export interface ProviderResult {
  * budget in one agent turn. The rotation is therefore strictly bounded:
  * at most a handful of models per generation, one pass, no re-sweeps.
  */
-const MAX_ATTEMPTS_PER_CALL = 3;
+const MAX_ATTEMPTS_PER_CALL = 5; // a turn may try up to 5 real models before giving up
 /** Small pause between attempts so a rate-limited provider can recover. */
 const ATTEMPT_PAUSE_MS = 350;
 
