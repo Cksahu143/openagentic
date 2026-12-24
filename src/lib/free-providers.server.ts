@@ -167,7 +167,9 @@ export function markProviderDown(
   const msg = errorText(reason);
   const quota = msg.includes("402") || msg.includes("credit") || msg.includes("quota") || msg.includes("resource_exhausted");
   const retired = /\b(404|410)\b|end of life|not found|\bgone\b/i.test(msg);
-  const ms = retired ? RETIRED_COOLDOWN_MS : quota ? QUOTA_COOLDOWN_MS : DEFAULT_COOLDOWN_MS;
+  // Out of credits will not recover in 30 minutes; skip the provider for a day.
+  const noCredits = /not enough credits|payment required|\b402\b/i.test(msg);
+  const ms = retired || noCredits ? RETIRED_COOLDOWN_MS : quota ? QUOTA_COOLDOWN_MS : DEFAULT_COOLDOWN_MS;
   cooldowns.set(`${provider}:${model}`, Date.now() + ms);
   console.warn(
     `[providers] ${provider}:${model} cooldown ${quota ? "(quota)" : "(error)"}: ${msg.slice(0, 200)}`,
