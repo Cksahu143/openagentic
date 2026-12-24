@@ -329,6 +329,22 @@ function isFatalForAllModels(error: unknown): boolean {
  * at most `MAX_ATTEMPTS_PER_CALL` models per generation, single pass,
  * aborting immediately on errors that every model would reject.
  */
+/** A provider that does not answer within this time is skipped, not waited on. */
+const ATTEMPT_TIMEOUT_MS = 45_000;
+
+function withAttemptTimeout<T>(p: PromiseLike<T>, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(
+      () => reject(new Error(`timed out after ${ATTEMPT_TIMEOUT_MS / 1000}s on ${label}`)),
+      ATTEMPT_TIMEOUT_MS,
+    );
+    Promise.resolve(p).then(
+      (v) => { clearTimeout(t); resolve(v); },
+      (e) => { clearTimeout(t); reject(e); },
+    );
+  });
+}
+
 function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
   const models = candidates.map((candidate) => ({
     candidate,
@@ -353,7 +369,7 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
       tried++;
       try {
         console.info(`[providers] trying ${candidate.label}`);
-        const out = await run(model);
+        const out = await withAttemptTimeout(run(model), candidate.label);
         console.info(`[providers] answered with ${candidate.label}`);
         return out;
       } catch (error) {
