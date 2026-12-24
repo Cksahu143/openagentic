@@ -79,16 +79,8 @@ export { createGoogleProvider, createOpenRouterProvider };
 
 /** Groq free-tier models with tool support, ranked by capability. */
 export const GROQ_MODELS = [
-  "llama-3.3-70b-versatile",
-  "moonshotai/kimi-k2-instruct",
-  "qwen/qwen3-32b",
   "openai/gpt-oss-120b",
   "openai/gpt-oss-20b",
-  "llama-3.1-8b-instant",
-  "deepseek-r1-distill-llama-70b",
-  "meta-llama/llama-4-scout-17b-16e-instruct",
-  "meta-llama/llama-4-maverick-17b-128e-instruct",
-  "gemma2-9b-it",
 ];
 
 /** Cerebras free-tier models with tool support. */
@@ -360,11 +352,13 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
       triedByProvider.set(candidate.provider, used + 1);
       tried++;
       try {
+        console.info(`[providers] trying ${candidate.label}`);
         const out = await run(model);
         console.info(`[providers] answered with ${candidate.label}`);
         return out;
       } catch (error) {
         lastError = error;
+        console.info(`[providers] ${candidate.label} failed: ${errorText(error).slice(0, 160)}`);
         if (isFatalForAllModels(error)) {
           console.error(
             `[providers] fatal request error on ${candidate.label} — not rotating:`,
@@ -508,6 +502,9 @@ async function buildCandidates(
   }
 
 
+  const perProvider = new Map<string, number>();
+  for (const c of candidates) perProvider.set(c.provider, (perProvider.get(c.provider) ?? 0) + 1);
+  console.info(`[providers] ready: ${[...perProvider].map(([name, n]) => `${name}=${n}`).join(", ") || "none"}`);
   return candidates;
 }
 
