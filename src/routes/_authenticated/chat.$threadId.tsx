@@ -15,6 +15,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
+import rehypeRaw from "rehype-raw";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
@@ -382,7 +383,7 @@ function MessageBubble({ m }: { m: UIMessage }) {
           if (part.type === "text") {
             return (
               <div key={i} className="prose prose-sm prose-invert max-w-none break-words prose-p:my-3 prose-li:my-1 prose-ul:my-3 prose-ol:my-3 prose-headings:mt-5 prose-headings:mb-2 prose-pre:my-3 prose-blockquote:my-3 prose-hr:my-5 prose-strong:text-foreground">
-                <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>{part.text}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} rehypePlugins={[rehypeRaw]}>{part.text}</ReactMarkdown>
               </div>
             );
           }
