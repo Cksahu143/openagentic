@@ -517,10 +517,11 @@ async function buildCandidates(
  * the others' tries.
  */
 function orderForRotation(candidates: ProviderResult[]): ProviderResult[] {
+  // Google direct first: it is the reliable answer while Lovable has no credits.
+  const gemini = candidates.filter((c) => c.provider === "gemini");
   const or = candidates.filter((c) => c.provider === "openrouter");
-  const other = candidates.filter((c) => c.provider !== "openrouter");
-  if (or.length === 0 || other.length === 0) return candidates;
-  return [...other, ...or];
+  const rest = candidates.filter((c) => c.provider !== "gemini" && c.provider !== "openrouter");
+  return [...gemini, ...rest, ...or];
 }
 
 /**
