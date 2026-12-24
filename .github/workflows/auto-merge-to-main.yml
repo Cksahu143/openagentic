@@ -1,0 +1,32 @@
+name: Auto-merge branches into main
+
+on:
+  push:
+    branches-ignore:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-merge-main
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    env:
+      BRANCH: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Merge the branch into main
+        run: |
+          git config user.name "auto-merge-bot"
+          git config user.email "auto-merge-bot@users.noreply.github.com"
+          git fetch origin main "$BRANCH"
+          git checkout -B main origin/main
+          git merge --no-ff "origin/$BRANCH" -m "Auto-merge $BRANCH into main"
+          git push origin main
