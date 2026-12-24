@@ -118,9 +118,6 @@ export const MISTRAL_MODELS = [
 
 /** NVIDIA NIM free developer-tier models with tool support. */
 export const NVIDIA_MODELS = [
-  "meta/llama-3.3-70b-instruct",
-  "qwen/qwen2.5-coder-32b-instruct",
-  "deepseek-ai/deepseek-r1",
   "mistralai/mistral-small-24b-instruct",
 ];
 
@@ -142,6 +139,8 @@ export const TOGETHER_MODELS = [
 
 const cooldowns = new Map<string, number>();
 const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
+/** A model that returns 404 or 410 has been retired; don't retry it every turn. */
+const RETIRED_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
 
 function isCoolingDown(key: string): boolean {
@@ -167,7 +166,8 @@ export function markProviderDown(
 ): void {
   const msg = errorText(reason);
   const quota = msg.includes("402") || msg.includes("credit") || msg.includes("quota") || msg.includes("resource_exhausted");
-  const ms = quota ? QUOTA_COOLDOWN_MS : DEFAULT_COOLDOWN_MS;
+  const retired = /\b(404|410)\b|end of life|not found|\bgone\b/i.test(msg);
+  const ms = retired ? RETIRED_COOLDOWN_MS : quota ? QUOTA_COOLDOWN_MS : DEFAULT_COOLDOWN_MS;
   cooldowns.set(`${provider}:${model}`, Date.now() + ms);
   console.warn(
     `[providers] ${provider}:${model} cooldown ${quota ? "(quota)" : "(error)"}: ${msg.slice(0, 200)}`,
