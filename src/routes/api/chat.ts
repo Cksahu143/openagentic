@@ -1103,6 +1103,7 @@ const result = streamText({
                   await appendTimeline("🤖", "Spawned: " + name, { goal: goal.slice(0, 120), apps });
 
                   // Build restricted toolset from apps
+                  const toolFailures: string[] = [];
                   const allowedToolNames = getAppTools(apps);
                   const subTools = {} as Record<string, unknown>;
 
@@ -1189,6 +1190,18 @@ const result = streamText({
                     });
                   }
 
+                  // Record every failed sub-agent tool call, so the report cannot hide it
+                  for (const [toolName, t] of Object.entries(subTools)) {
+                    const tt = t as { execute?: (...a: unknown[]) => Promise<unknown> };
+                    const original = tt.execute;
+                    if (!original) continue;
+                    tt.execute = async (...args: unknown[]) => {
+                      const res = (await original(...args)) as { ok?: boolean; error?: string };
+                      if (res && res.ok === false) toolFailures.push(`${toolName}: ${res.error ?? "failed"}`);
+                      return res;
+                    };
+                  }
+
                   // Run the sub-agent to completion
                   const subResult = await streamText({
                     model,
@@ -1202,9 +1215,14 @@ const result = streamText({
                   let text = "";
                   for await (const chunk of subResult.textStream) text += chunk;
 
+                  // A run with tool errors and no answer is a failure, not a completion
+                  const failed = toolFailures.length > 0 && text.trim().length === 0;
+                  if (toolFailures.length) {
+                    text += `\n\nTool errors:\n- ${toolFailures.join("\n- ")}`;
+                  }
                   // Save the result
                   await supabaseAdmin.from("sub_agents").update({
-                    status: "completed",
+                    status: failed ? "failed" : "completed",
                     result: { text: text.slice(0, 10000) } as never,
                     completed_at: new Date().toISOString(),
                     messages: [{ role: "user", content: goal }, { role: "assistant", content: text.slice(0, 10000) }] as never,
@@ -1213,7 +1231,7 @@ const result = streamText({
                   // Free this sub-agent's browser now that it has finished
                   await executePythonTool("agent_browser_close_session", { user_id: `${userId}:${subVM.id}` }, ["agent_browser"]).catch(() => null);
                   await appendTimeline("✅", "Sub-agent done: " + name, { result: text.slice(0, 200) });
-                  return { ok: true, subAgentId: subAgent.id, name, result: text };
+                  return { ok: !failed, subAgentId: subAgent.id, name, result: text, toolErrors: toolFailures };
                 } catch (e) {
                   return { ok: false, error: e instanceof Error ? e.message : String(e) };
                 }
