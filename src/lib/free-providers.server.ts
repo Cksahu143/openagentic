@@ -343,6 +343,9 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
   }));
   const primary = models[0]?.model;
   if (!primary) throw new Error("No language models available");
+  // Models that ran out of credits or quota this turn. Every step of a turn calls
+  // this function again, so without this they were retried on every step.
+  const exhausted = new Set<string>();
 
   async function attempt<T>(run: (model: LanguageModelV3) => PromiseLike<T>): Promise<T> {
     let lastError: unknown;
@@ -350,6 +353,7 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
     const triedByProvider = new Map<string, number>();
     for (const { candidate, model } of models) {
       if (tried >= MAX_ATTEMPTS_PER_CALL) break;
+      if (exhausted.has(candidate.label)) continue;
       const used = triedByProvider.get(candidate.provider) ?? 0;
       if (used >= MAX_ATTEMPTS_PER_PROVIDER) continue;
       triedByProvider.set(candidate.provider, used + 1);
@@ -364,6 +368,9 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
             errorText(error).slice(0, 300),
           );
           throw error;
+        }
+        if (/402|payment required|not enough credits|quota|daily free/i.test(errorText(error))) {
+          exhausted.add(candidate.label);
         }
         candidate.markDown(error);
         // A key-wide daily cap means every OpenRouter model is unusable —
