@@ -566,7 +566,7 @@ function ComputerPage() {
             <span className="text-xs font-mono text-muted-foreground">sub-agents ({subAgents.length})</span>
             <button
               type="button"
-              disabled={clearing || !subAgents.some((s) => s.status === "completed" || s.status === "failed" || s.status === "error")}
+              disabled={clearing}
               onClick={async () => {
                 setClearing(true);
                 try {

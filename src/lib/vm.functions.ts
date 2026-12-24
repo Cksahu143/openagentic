@@ -59,6 +59,15 @@ export const browseInVirtualComputer = createServerFn({ method: "POST" })
 export const clearFinishedSubAgents = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    // Runs that never reported back (the server process was recycled) stay "running" forever.
+    // Mark anything older than 20 minutes as stopped so it can be cleared.
+    await context.supabase
+      .from("sub_agents")
+      .update({ status: "failed", result: "Stopped: no response after 20 minutes" })
+      .eq("user_id", context.userId)
+      .eq("status", "running")
+      .lt("created_at", new Date(Date.now() - 20 * 60_000).toISOString());
+
     const { data: finished, error } = await context.supabase
       .from("sub_agents")
       .select("id, vm_id")
