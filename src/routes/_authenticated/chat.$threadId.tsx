@@ -13,6 +13,7 @@ import {
   User as UserIcon,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
@@ -380,7 +381,7 @@ function MessageBubble({ m }: { m: UIMessage }) {
           if (part.type === "text") {
             return (
               <div key={i} className="prose prose-sm prose-invert max-w-none break-words">
-                <ReactMarkdown>{part.text}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{part.text}</ReactMarkdown>
               </div>
             );
           }
