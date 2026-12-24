@@ -382,7 +382,7 @@ function MessageBubble({ m }: { m: UIMessage }) {
         {m.parts.map((part, i) => {
           if (part.type === "text") {
             return (
-              <div key={i} className="prose prose-sm prose-invert max-w-none break-words prose-p:my-3 prose-li:my-1 prose-ul:my-3 prose-ol:my-3 prose-headings:mt-5 prose-headings:mb-2 prose-pre:my-3 prose-blockquote:my-3 prose-hr:my-5 prose-strong:text-foreground">
+              <div key={i} className="max-w-none break-words text-sm leading-relaxed [&_p]:my-3 [&_ul]:my-3 [&_ol]:my-3 [&_li]:my-1 [&_pre]:my-3 [&_blockquote]:my-3 [&_hr]:my-5 [&_h1]:mt-6 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:mb-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mt-5 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-4 [&_blockquote]:italic">
                 <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} rehypePlugins={[rehypeRaw]}>{part.text}</ReactMarkdown>
               </div>
             );
