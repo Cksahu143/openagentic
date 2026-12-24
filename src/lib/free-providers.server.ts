@@ -359,7 +359,9 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
       triedByProvider.set(candidate.provider, used + 1);
       tried++;
       try {
-        return await run(model);
+        const out = await run(model);
+        console.info(`[providers] answered with ${candidate.label}`);
+        return out;
       } catch (error) {
         lastError = error;
         if (isFatalForAllModels(error)) {
