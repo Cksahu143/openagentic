@@ -349,6 +349,45 @@ function withAttemptTimeout<T>(p: PromiseLike<T>, label: string): Promise<T> {
   });
 }
 
+/** Aborts the request when no data arrives for ATTEMPT_TIMEOUT_MS, so a stalled stream is cut, not waited on. */
+function guardStream<T>(stream: ReadableStream<T>, controller: AbortController): ReadableStream<T> {
+  const reader = stream.getReader();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (c: ReadableStreamDefaultController<T>) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const err = new Error(`no data for ${ATTEMPT_TIMEOUT_MS / 1000}s; stream cancelled`);
+      controller.abort(err);
+      c.error(err);
+    }, ATTEMPT_TIMEOUT_MS);
+  };
+  return new ReadableStream<T>({
+    start(c) {
+      arm(c);
+    },
+    async pull(c) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          clearTimeout(timer);
+          c.close();
+        } else {
+          arm(c);
+          c.enqueue(value);
+        }
+      } catch (e) {
+        clearTimeout(timer);
+        c.error(e);
+      }
+    },
+    cancel(reason) {
+      clearTimeout(timer);
+      controller.abort();
+      return reader.cancel(reason);
+    },
+  });
+}
+
 function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
   const models = candidates.map((candidate) => ({
     candidate,
@@ -360,7 +399,10 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
   // this function again, so without this they were retried on every step.
   const exhausted = new Set<string>();
 
-  async function attempt<T>(run: (model: LanguageModelV3) => PromiseLike<T>): Promise<T> {
+  async function attempt<T>(
+    run: (model: LanguageModelV3, controller: AbortController) => PromiseLike<T>,
+    outer?: AbortSignal,
+  ): Promise<T> {
     let lastError: unknown;
     let tried = 0;
     const triedByProvider = new Map<string, number>();
@@ -371,13 +413,26 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
       if (used >= MAX_ATTEMPTS_PER_PROVIDER) continue;
       triedByProvider.set(candidate.provider, used + 1);
       tried++;
+      // One controller per attempt: the chat turn's own cancel, or our timeouts, abort the real request.
+      const controller = new AbortController();
+      if (outer?.aborted) controller.abort(outer.reason);
+      outer?.addEventListener("abort", () => controller.abort(outer.reason), { once: true });
+      const firstResponse = setTimeout(
+        () => controller.abort(new Error(`timed out after ${ATTEMPT_TIMEOUT_MS / 1000}s on ${candidate.label}`)),
+        ATTEMPT_TIMEOUT_MS,
+      );
       try {
         console.info(`[providers] trying ${candidate.label}`);
-        const out = await withAttemptTimeout(run(model), candidate.label);
+        const out = await run(model, controller);
+        clearTimeout(firstResponse);
         answeredAt.set(candidate.label, Date.now());
         console.info(`[providers] answered with ${candidate.label}`);
         return out;
       } catch (error) {
+        clearTimeout(firstResponse);
+        if (controller.signal.aborted && controller.signal.reason instanceof Error) {
+          error = controller.signal.reason;
+        }
         lastError = error;
         console.info(`[providers] ${candidate.label} failed: ${errorText(error).slice(0, 160)}`);
         if (isFatalForAllModels(error)) {
@@ -402,7 +457,7 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
           const next = models.find((m) => m.candidate.provider !== "openrouter");
           if (!next) throw error;
           try {
-            return await run(next.model);
+            return await run(next.model, new AbortController());
           } catch (e) {
             next.candidate.markDown(e);
             throw e;
@@ -421,8 +476,13 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
     provider: "openagent-free-fallback",
     modelId: candidates.map((item) => item.label).join(" -> "),
     supportedUrls: primary.supportedUrls,
-    doGenerate: (options) => attempt((model) => model.doGenerate(options)),
-    doStream: (options) => attempt((model) => model.doStream(options)),
+    doGenerate: (options) =>
+      attempt((model, controller) => model.doGenerate({ ...options, abortSignal: controller.signal }), options.abortSignal),
+    doStream: (options) =>
+      attempt(async (model, controller) => {
+        const result = await model.doStream({ ...options, abortSignal: controller.signal });
+        return { ...result, stream: guardStream(result.stream, controller) };
+      }, options.abortSignal),
   } satisfies LanguageModelV3;
 }
 
