@@ -385,7 +385,32 @@ function MessageBubble({ m }: { m: UIMessage }) {
               </div>
             );
           }
-          // Tool traces belong in the cockpit/timeline, not the conversation.
+          if (part.type === "tool-show_table" && part.state === "output-available") {
+            const out = part.output as { columns: string[]; rows: string[][] };
+            return (
+              <div key={i} className="my-2 overflow-x-auto rounded-md border border-border">
+                <table className="w-full text-sm">
+                  <thead className="bg-muted/50">
+                    <tr>
+                      {out.columns.map((c, j) => (
+                        <th key={j} className="px-3 py-2 text-left font-medium border-b border-border">{c}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {out.rows.map((row, r) => (
+                      <tr key={r} className="border-b border-border last:border-0">
+                        {out.columns.map((_, j) => (
+                          <td key={j} className="px-3 py-2 align-top">{row[j] ?? ""}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          }
+          // Other tool traces belong in the cockpit/timeline, not the conversation.
           if (part.type.startsWith("tool-")) return null;
           return null;
         })}

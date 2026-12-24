@@ -515,6 +515,15 @@ const result = streamText({
 
  },
   tools: {
+            show_table: tool({
+              description:
+                "Show a table to the user. Use this for ANY table instead of writing a markdown table. Pass the column names and one array of cell values per row.",
+              inputSchema: z.object({
+                columns: z.array(z.string().min(1).max(60)).min(1).max(12),
+                rows: z.array(z.array(z.string().max(300))).max(100),
+              }),
+              execute: async ({ columns, rows }) => ({ ok: true, columns, rows }),
+            }),
             plan_session: tool({
               description:
                 "FIRST STEP for any multi-step browser goal. Create a live task tree of ordered steps. Steps appear in the user's Workspace immediately.",
