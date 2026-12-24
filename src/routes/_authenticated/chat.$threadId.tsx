@@ -359,6 +359,97 @@ function EmptyState() {
   );
 }
 
+type Seg =
+  | { kind: "text"; text: string }
+  | { kind: "table"; columns: string[]; rows: string[][] };
+
+const SEPARATOR = /\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?/;
+
+/** Finds markdown tables in a reply, even when the model wrote them on one line, and splits them out. */
+function splitMarkdownTables(text: string): Seg[] {
+  const lines = text.split("\n");
+  const out: Seg[] = [];
+  let buf: string[] = [];
+  let inFence = false;
+  const flush = () => {
+    if (buf.length) {
+      out.push({ kind: "text", text: buf.join("\n") });
+      buf = [];
+    }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim().startsWith("```")) {
+      inFence = !inFence;
+      buf.push(line);
+      continue;
+    }
+    const m = inFence ? null : line.match(SEPARATOR);
+    if (!m || m.index === undefined) {
+      buf.push(line);
+      continue;
+    }
+    const sepCount = (m[0].match(/-{3,}/g) ?? []).length;
+    const before = line.slice(0, m.index);
+    const after = line.slice(m.index + m[0].length);
+    let headerCells = before.split("|").map((c) => c.trim()).filter(Boolean);
+    let headerFromPrevLine = false;
+    if (headerCells.length === 0 && buf.length && buf[buf.length - 1].includes("|")) {
+      headerCells = buf[buf.length - 1].split("|").map((c) => c.trim()).filter(Boolean);
+      headerFromPrevLine = true;
+    }
+    if (headerCells.length < 2 || headerCells.length !== sepCount) {
+      buf.push(line);
+      continue;
+    }
+    const cellsText = [after];
+    let j = i + 1;
+    while (j < lines.length && lines[j].includes("|") && lines[j].trim() !== "") {
+      cellsText.push(lines[j]);
+      j++;
+    }
+    const cells = cellsText.join("|").split("|").map((c) => c.trim()).filter((c) => c !== "");
+    const n = headerCells.length;
+    const rows: string[][] = [];
+    for (let k = 0; k + n <= cells.length; k += n) rows.push(cells.slice(k, k + n));
+    if (rows.length === 0) {
+      buf.push(line);
+      continue;
+    }
+    if (headerFromPrevLine) buf.pop();
+    flush();
+    out.push({ kind: "table", columns: headerCells, rows });
+    i = j - 1;
+  }
+  flush();
+  return out;
+}
+
+function TableView({ columns, rows }: { columns: string[]; rows: string[][] }) {
+  return (
+    <div className="my-2 overflow-x-auto rounded-md border border-border">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/50">
+          <tr>
+            {columns.map((c, j) => (
+              <th key={j} className="px-3 py-2 text-left font-medium border-b border-border">{c}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, r) => (
+            <tr key={r} className="border-b border-border last:border-0">
+              {columns.map((_, j) => (
+                <td key={j} className="px-3 py-2 align-top">{row[j] ?? ""}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function MessageBubble({ m }: { m: UIMessage }) {
   const isUser = m.role === "user";
   return (
@@ -383,7 +474,13 @@ function MessageBubble({ m }: { m: UIMessage }) {
           if (part.type === "text") {
             return (
               <div key={i} className="max-w-none break-words text-sm leading-relaxed [&_p]:my-3 [&_ul]:my-3 [&_ol]:my-3 [&_li]:my-1 [&_pre]:my-3 [&_blockquote]:my-3 [&_hr]:my-5 [&_h1]:mt-6 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:mb-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mt-5 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-4 [&_blockquote]:italic">
-                <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} rehypePlugins={[rehypeRaw]}>{part.text}</ReactMarkdown>
+                {splitMarkdownTables(part.text).map((seg, k) =>
+                  seg.kind === "text" ? (
+                    <ReactMarkdown key={k} remarkPlugins={[remarkGfm, remarkBreaks]} rehypePlugins={[rehypeRaw]}>{seg.text}</ReactMarkdown>
+                  ) : (
+                    <TableView key={k} columns={seg.columns} rows={seg.rows} />
+                  ),
+                )}
               </div>
             );
           }
