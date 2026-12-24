@@ -138,6 +138,8 @@ export const TOGETHER_MODELS = [
 // ── Cooldown tracking ────────────────────────────────────────
 
 const cooldowns = new Map<string, number>();
+/** When each model last answered a request; the most recent one is tried first. */
+const answeredAt = new Map<string, number>();
 const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
 /** A model that returns 404 or 410 has been retired; don't retry it every turn. */
 const RETIRED_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -372,6 +374,7 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
       try {
         console.info(`[providers] trying ${candidate.label}`);
         const out = await withAttemptTimeout(run(model), candidate.label);
+        answeredAt.set(candidate.label, Date.now());
         console.info(`[providers] answered with ${candidate.label}`);
         return out;
       } catch (error) {
@@ -534,7 +537,10 @@ async function buildCandidates(
  */
 function orderForRotation(candidates: ProviderResult[]): ProviderResult[] {
   // Google direct first: it is the reliable answer while Lovable has no credits.
-  const gemini = candidates.filter((c) => c.provider === "gemini");
+  // Most recent answer first; models that have never answered keep their list order.
+  const gemini = candidates
+    .filter((c) => c.provider === "gemini")
+    .sort((a, b) => (answeredAt.get(b.label) ?? 0) - (answeredAt.get(a.label) ?? 0));
   const or = candidates.filter((c) => c.provider === "openrouter");
   const rest = candidates.filter((c) => c.provider !== "gemini" && c.provider !== "openrouter");
   return [...gemini, ...rest, ...or];
