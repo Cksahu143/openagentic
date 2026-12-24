@@ -293,7 +293,8 @@ export interface ProviderResult {
  * budget in one agent turn. The rotation is therefore strictly bounded:
  * at most a handful of models per generation, one pass, no re-sweeps.
  */
-const MAX_ATTEMPTS_PER_CALL = 5; // a turn may try up to 5 real models before giving up
+const MAX_ATTEMPTS_PER_PROVIDER = 3; // each provider gets its own tries
+const MAX_ATTEMPTS_PER_CALL = 8; // total real tries per turn, so it stays inside the time limit
 /** Small pause between attempts so a rate-limited provider can recover. */
 const ATTEMPT_PAUSE_MS = 350;
 
@@ -346,8 +347,12 @@ function fallbackLanguageModel(candidates: ProviderResult[]): LanguageModel {
   async function attempt<T>(run: (model: LanguageModelV3) => PromiseLike<T>): Promise<T> {
     let lastError: unknown;
     let tried = 0;
+    const triedByProvider = new Map<string, number>();
     for (const { candidate, model } of models) {
       if (tried >= MAX_ATTEMPTS_PER_CALL) break;
+      const used = triedByProvider.get(candidate.provider) ?? 0;
+      if (used >= MAX_ATTEMPTS_PER_PROVIDER) continue;
+      triedByProvider.set(candidate.provider, used + 1);
       tried++;
       try {
         return await run(model);
@@ -497,16 +502,16 @@ async function buildCandidates(
 }
 
 /**
- * Order candidates so the bounded rotation actually reaches a *different
- * provider* before it gives up: two best OpenRouter models first, then the
- * best non-OpenRouter model (Gemini/Groq/Cerebras, which have their own,
- * separate quotas), then everything else.
+ * Order candidates so the paid and direct providers (Lovable, Gemini, Groq,
+ * Cerebras) are tried before the free OpenRouter catalog, which is often
+ * rate-limited. Each provider has its own attempt budget, so none can use up
+ * the others' tries.
  */
 function orderForRotation(candidates: ProviderResult[]): ProviderResult[] {
   const or = candidates.filter((c) => c.provider === "openrouter");
   const other = candidates.filter((c) => c.provider !== "openrouter");
   if (or.length === 0 || other.length === 0) return candidates;
-  return [...or.slice(0, 2), ...other.slice(0, 1), ...or.slice(2), ...other.slice(1)];
+  return [...other, ...or];
 }
 
 /**
