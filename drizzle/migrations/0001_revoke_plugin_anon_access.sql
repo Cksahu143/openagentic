@@ -1,0 +1,1 @@
+REVOKE ALL ON public.plugins, public.plugin_call_log FROM anon;
