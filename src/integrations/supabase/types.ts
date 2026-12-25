@@ -440,6 +440,82 @@ export type Database = {
         }
         Relationships: []
       }
+      plugin_call_log: {
+        Row: {
+          created_at: string
+          decision: string
+          id: string
+          plugin_id: string | null
+          tool_name: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          decision: string
+          id?: string
+          plugin_id?: string | null
+          tool_name: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          decision?: string
+          id?: string
+          plugin_id?: string | null
+          tool_name?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "plugin_call_log_plugin_id_fkey"
+            columns: ["plugin_id"]
+            isOneToOne: false
+            referencedRelation: "plugins"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      plugins: {
+        Row: {
+          always_allow: boolean
+          created_at: string
+          enabled: boolean
+          endpoint: string
+          id: string
+          kind: string
+          name: string
+          secret_name: string | null
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          always_allow?: boolean
+          created_at?: string
+          enabled?: boolean
+          endpoint: string
+          id?: string
+          kind: string
+          name: string
+          secret_name?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          always_allow?: boolean
+          created_at?: string
+          enabled?: boolean
+          endpoint?: string
+          id?: string
+          kind?: string
+          name?: string
+          secret_name?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_url: string | null
