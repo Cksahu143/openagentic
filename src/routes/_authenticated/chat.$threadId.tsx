@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { insertMessageSafe, flushMessageQueue } from "@/lib/client-message-queue";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport, type UIMessage } from "ai";
+import { DefaultChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses, type UIMessage } from "ai";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -20,6 +20,7 @@ import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
 import { AgentCockpit } from "@/components/agent-cockpit";
+import { ToolApprovalCard } from "@/components/chat/ToolApprovalCard";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
@@ -121,9 +122,10 @@ function ChatThread() {
     [threadId],
   );
 
-  const { messages, sendMessage, status, setMessages, error, addToolResult } = useChat({
+  const { messages, sendMessage, status, setMessages, error, addToolResult, addToolApprovalResponse } = useChat({
     id: threadId,
     transport,
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     messages: initialMessages.data,
     onError: (e) => {
       console.error(e);
@@ -298,7 +300,13 @@ function ChatThread() {
               ) : messages.length === 0 ? (
                 <EmptyState />
               ) : (
-                messages.map((m) => <MessageBubble key={m.id} m={m} />)
+                messages.map((m) => (
+                  <MessageBubble
+                    key={m.id}
+                    m={m}
+                    onApprove={(id, approved) => addToolApprovalResponse({ id, approved })}
+                  />
+                ))
               )}
               {status === "submitted" && (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -450,7 +458,7 @@ function TableView({ columns, rows }: { columns: string[]; rows: string[][] }) {
   );
 }
 
-function MessageBubble({ m }: { m: UIMessage }) {
+function MessageBubble({ m, onApprove }: { m: UIMessage; onApprove: (id: string, approved: boolean) => void }) {
   const isUser = m.role === "user";
   return (
     <div className={`flex gap-3 ${isUser ? "flex-row-reverse" : ""}`}>
@@ -507,6 +515,18 @@ function MessageBubble({ m }: { m: UIMessage }) {
                   </tbody>
                 </table>
               </div>
+            );
+          }
+          const approval = (part as { approval?: { id: string } }).approval;
+          if (part.type.startsWith("tool-") && part.state === "approval-requested" && approval) {
+            return (
+              <ToolApprovalCard
+                key={i}
+                approvalId={approval.id}
+                toolName={part.type.replace("tool-", "")}
+                input={part.input}
+                onRespond={onApprove}
+              />
             );
           }
           // Other tool traces belong in the cockpit/timeline, not the conversation.

@@ -13,6 +13,7 @@ import { resolveFreeModel, resolveKeys, noProviderError } from "@/lib/free-provi
 import { fetchUrl } from "@/lib/browser-fetch.server";
 import { runJs } from "@/lib/code-runner.server";
 import { requirePermission } from "@/lib/permissions.server";
+import { loadPluginTools } from "@/lib/plugins.server";
 import { executePythonTool, isPythonServiceHealthy, listPythonWorkspaceFiles, recallPythonMemory, runPythonAgent } from "@/lib/python-bridge.server";
 import {
   ensureVM, createVM, getVM, vmExecuteCommand, vmWriteFile, vmReadFile, vmListFiles,
@@ -511,6 +512,12 @@ export const Route = createFileRoute("/api/chat")({
 // new
 // new
 let spawnsThisStep = 0; // reset on each model step; caps parallel sub-agent starts
+const pluginTools = userId
+  ? await loadPluginTools(userId, supabaseAdmin, async (pluginId, toolName, decision) => {
+      await supabaseAdmin.from("plugin_call_log" as never).insert({ user_id: userId, plugin_id: pluginId, tool_name: toolName, decision } as never);
+    })
+  : {};
+
 const result = streamText({
  model,
  system: SYSTEM_PROMPT,
@@ -549,6 +556,7 @@ const result = streamText({
 
  },
   tools: {
+            ...pluginTools,
             show_table: tool({
               description:
                 "Show a table to the user. Use this for ANY table instead of writing a markdown table. Pass the column names and one array of cell values per row.",
