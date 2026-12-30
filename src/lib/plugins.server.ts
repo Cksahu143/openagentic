@@ -125,6 +125,28 @@ async function mcpWithSession(
 
 type McpToolInfo = { name: string; description?: string; inputSchema?: Record<string, unknown> };
 
+// Operations that only read data. Anything else (send, create, edit, delete) is treated as a write.
+const READ_VERBS = /(^|[._-])(list|get|search|read|describe|status|find|query|fetch|check)([._-]|$)/i;
+
+/**
+ * Decides whether a plugin tool call needs a person's approval.
+ * - Plugin not set to always allow: every call asks.
+ * - Always allow: reads run freely, writes still ask.
+ * For gateway-style tools (call_capability, batch_call_capabilities), the operation name lives in the input.
+ */
+function makeApprovalRule(alwaysAllow: boolean, toolName: string) {
+  return (input: unknown): boolean => {
+    if (!alwaysAllow) return true;
+    const gateway = /^(call_capability|batch_call_capabilities)$/.test(toolName);
+    const ops: string[] = gateway
+      ? toolName === "batch_call_capabilities"
+        ? (((input as { calls?: { capability_id?: string }[] })?.calls ?? []).map((c) => c.capability_id ?? ""))
+        : [(input as { capability_id?: string })?.capability_id ?? ""]
+      : [toolName];
+    return ops.some((op) => !READ_VERBS.test(op) || op === "");
+  };
+}
+
 async function listMcpTools(endpoint: string, token: string | null): Promise<McpToolInfo[]> {
   const result = (await mcpWithSession(endpoint, token, "tools/list", {})) as { tools?: McpToolInfo[] };
   return Array.isArray(result?.tools) ? result.tools : [];
@@ -161,7 +183,7 @@ export async function loadPluginTools(
           tools[key] = tool({
             description: `[Plugin: ${plugin.name}] ${info.description ?? info.name}`,
             inputSchema: jsonSchema((info.inputSchema ?? { type: "object", properties: {} }) as never),
-            needsApproval,
+            needsApproval: makeApprovalRule(plugin.always_allow, info.name),
             execute: async (input: unknown) => {
               try {
                 const result = await mcpWithSession(plugin.endpoint, token, "tools/call", {
